@@ -75,9 +75,9 @@ void UltrasonicWindSensor::update() {
   // This generates a 40kHz signal on the burst pin (IO2) for the TUSS4470 and will start the ultrasonic burst in OUTA and OUTB
   for (int i = 0; i < 4; i++) {
     this->burst_pin_->digital_write(false);
-    delayMicroseconds(13);
-    this->burst_pin_->digital_write(true);
     delayMicroseconds(12);
+    this->burst_pin_->digital_write(true);
+    delayMicroseconds(11);
   }
   // Wait for the echo to be captured
   // The interrupt handler will set tof_available_ to true when the echo is received
