@@ -24,7 +24,7 @@ void UltrasonicWindSensor::setup() {
   write_register(0x14, 0x00, 0, 0);  // REG_DEV_CTRL_3
 
   // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
-  write_register(0x17, 0x11, 0, 0);  // 
+  write_register(0x17, 0x08, 0, 0);  // 
 
   // Enable regulator
   write_register(0x16, 0x00, 0, 0);  // VDRV_HI_Z = 0, level = 0x00 → 5V
