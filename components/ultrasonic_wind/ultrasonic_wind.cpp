@@ -47,7 +47,7 @@ void UltrasonicWindSensor::update() {
     // Disable driver pulse fault deglith time
   write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3
   write_register(0x13, 0x01, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
-  write_register(0x10, 0x04, 0, 0);  // Bandpass filter center frequency to 50KHz
+  write_register(0x10, 0x02, 0, 0);  // Bandpass filter center frequency to KHz
 
   // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
   write_register(0x17, 0x10, 0, 0);  // 
@@ -71,8 +71,9 @@ void UltrasonicWindSensor::update() {
 
   //Start the timer
   this->burst_start_time_us_ = micros();
-  // Trigger the burst by toggling the burst pin (IO2) 4 times, each time with a 13us low and 12us high pulse
+  // Trigger the burst by toggling the burst pin (IO2) 4 times, each time with a 12us low and 11us high pulse
   // This generates a 40kHz signal on the burst pin (IO2) for the TUSS4470 and will start the ultrasonic burst in OUTA and OUTB
+  // chosen values account for delay in the pin write operations and chosen experimentally
   for (int i = 0; i < 4; i++) {
     this->burst_pin_->digital_write(false);
     delayMicroseconds(12);
