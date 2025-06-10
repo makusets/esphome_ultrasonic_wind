@@ -71,9 +71,9 @@ void UltrasonicWindSensor::update() {
 
   //Start the timer
   this->burst_start_time_us_ = micros();
-  // Trigger the burst by toggling the burst pin (IO2) 8 times, each time with a 13us low and 12us high pulse
+  // Trigger the burst by toggling the burst pin (IO2) 4 times, each time with a 13us low and 12us high pulse
   // This generates a 40kHz signal on the burst pin (IO2) for the TUSS4470 and will start the ultrasonic burst in OUTA and OUTB
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 4; i++) {
     this->burst_pin_->digital_write(false);
     delayMicroseconds(13);
     this->burst_pin_->digital_write(true);
