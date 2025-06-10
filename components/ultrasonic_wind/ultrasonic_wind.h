@@ -11,7 +11,7 @@ namespace ultrasonic_wind {
 class UltrasonicWindSensor : public PollingComponent,
                               public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST,
                                                     spi::CLOCK_POLARITY_LOW,
-                                                    spi::CLOCK_PHASE_LEADING,
+                                                    spi::CLOCK_PHASE_TRAILING,
                                                     spi::DATA_RATE_200KHZ> {
  public:
   void setup() override;
