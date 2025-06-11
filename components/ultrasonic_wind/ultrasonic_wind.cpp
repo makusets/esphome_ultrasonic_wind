@@ -45,17 +45,18 @@ void UltrasonicWindSensor::update() {
 
     // Set IO_MODE = 0 on TUSS4470: external burst control via clock on IO2 (burst_pin), done using SPI comms
     // Disable driver pulse fault deglith time
-  write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3
+  write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3, disable deglth time, IO_MODE = 0
   write_register(0x13, 0x02, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
-  write_register(0x10, 0x00, 0, 0);  // Bandpass filter center frequency to KHz
+  write_register(0x10, 0x00, 0, 0);  // Bandpass filter center frequency to 00: 40 - 04: 50KHz
   write_register(0x12, 0x30, 0, 0);  // LOGAMP SLOPE 30: 3.3x 
 
   // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
   write_register(0x17, 0x10, 0, 0);  // 
 
   // Enable charging regulator to drive transducer
-  write_register(0x16, 0x00, 0, 0);  // VDRV_HI_Z = 0, level = 0x00 → 5V
-  delay(1);   // Small delay to allow VDRV regulator to begin charging
+  write_register(0x16, 0x40, 0, 0);  // Disable automatic charhing after burst, VDRV_HI_Z = 0, level = 0x00 → 5V
+  write_register(0x1B, 0x02, 0, 0); // REG_TOF_CONFIG, charge, VDRV_TRIGGER = 1
+  delay(1);   // Small delay to allow VDRV regulator to charge
   read_register(0x1B, 1, 1);
   // Check if VDRV is ready
   if (!this->vdrv_ready_) {
@@ -66,7 +67,7 @@ void UltrasonicWindSensor::update() {
   //ESP_LOGI(TAG, "Starting clock");
   this->tof_available_ = false;
   // Put the TUSS4470 ready for burst, it will trigger when clock is received in IO2
-  write_register(0x1B, 0x01, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER = 1
+  write_register(0x1B, 0x01, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER = 1, VDRV_TRIGGER = 0 (disable charge)
  
 
 
