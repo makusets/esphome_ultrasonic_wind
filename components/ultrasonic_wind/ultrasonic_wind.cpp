@@ -100,7 +100,8 @@ void UltrasonicWindSensor::update() {
 
   // Calculate the time of flight (TOF) in microseconds
   uint32_t tof_us = this->tof_capture_time_us_ - this->burst_start_time_us_;
-
+  ESP_LOGD(TAG, "TOF captured: %u us", tof_us);
+  
   // Calculate the wind speed and direction using the TOF and the distance to the sensor
   float wind_speed = calculate_wind_speed_from_tof();
   float wind_direction = 90.0f;  // Placeholder for wind direction calculation, currently set to 90 degrees (east)
