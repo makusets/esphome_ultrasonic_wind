@@ -59,7 +59,7 @@ void UltrasonicWindSensor::update() {
   write_register(0x16, 0x40, 0, 0);  // Disable automatic charhing after burst, VDRV_HI_Z = 0, level = 0x00 → 5V
   write_register(0x1B, 0x02, 0, 0); // REG_TOF_CONFIG, charge, VDRV_TRIGGER = 1
   delay(1);   // Small delay to allow VDRV regulator to charge
-  read_register(0x1B, 1, 1);
+  read_register(0x1B, 1, 0);
   // Check if VDRV is ready
   if (!this->vdrv_ready_) {
     ESP_LOGW(TAG, "VDRV not ready");
