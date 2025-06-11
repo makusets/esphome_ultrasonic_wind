@@ -49,7 +49,7 @@ class UltrasonicWindSensor : public PollingComponent,
 
   static void IRAM_ATTR gpio_interrupt_handler(UltrasonicWindSensor *arg);
 //
-  float calculate_wind_speed_from_tof();
+  float calculate_wind_speed_from_tof(uint32_t tof);
   float calculate_speed_of_sound();
   void write_register(uint8_t reg, uint8_t value, bool update_status, bool log_output);
   uint8_t read_register(uint8_t reg, bool update_status, bool log_output);

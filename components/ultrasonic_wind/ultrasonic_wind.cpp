@@ -103,7 +103,7 @@ void UltrasonicWindSensor::update() {
   ESP_LOGD(TAG, "TOF captured: %u us", tof_us);
   
   // Calculate the wind speed and direction using the TOF and the distance to the sensor
-  float wind_speed = calculate_wind_speed_from_tof();
+  float wind_speed = calculate_wind_speed_from_tof(tof_us);
   float wind_direction = 90.0f;  // Placeholder for wind direction calculation, currently set to 90 degrees (east)
 
   ESP_LOGI(TAG, "Wind speed: %.2f km/h, Wind direction: %.2f degrees", wind_speed, wind_direction);
@@ -132,12 +132,12 @@ float UltrasonicWindSensor::calculate_speed_of_sound() {
   return 331.3f + 0.606f * T + 0.0124f * RH;
 }
 
-float UltrasonicWindSensor::calculate_wind_speed_from_tof() {
-  float t = (tof_capture_time_us_ - burst_start_time_us_) / 1000000.0f;  // Convert microseconds to seconds
+float UltrasonicWindSensor::calculate_wind_speed_from_tof(uint32_t tof) {
+  float t = tof / 1000000.0f;  // Convert microseconds to seconds
   float d = sensor_distance_mm_ / 1000.0f;
   float measured_speed = (d / t);  
   float sos = calculate_speed_of_sound();
-  ESP_LOGD(TAG, "TOF: %u us, Distance: %.2f m", tof_capture_time_us_ - burst_start_time_us_, d);
+  ESP_LOGD(TAG, "TOF: %u us, Distance: %.2f m", tof, d);
   ESP_LOGD(TAG, "Time of flight: %.6f s", t);
   ESP_LOGI(TAG, "Measured speed: %.2f m/s", measured_speed);
   ESP_LOGI(TAG, "speed of sound: %.2f m/s", sos);
