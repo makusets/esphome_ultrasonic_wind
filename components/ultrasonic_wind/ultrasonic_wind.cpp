@@ -46,7 +46,7 @@ void UltrasonicWindSensor::update() {
     // Set IO_MODE = 0 on TUSS4470: external burst control via clock on IO2 (burst_pin), done using SPI comms
     // Disable driver pulse fault deglith time
   write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3
-  write_register(0x13, 0x01, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
+  write_register(0x13, 0x02, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
   write_register(0x10, 0x02, 0, 0);  // Bandpass filter center frequency to KHz
 
   // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
@@ -62,7 +62,7 @@ void UltrasonicWindSensor::update() {
     //return;  // Skip triggering if not ready
   }
   
-  ESP_LOGI(TAG, "Starting clock");
+  //ESP_LOGI(TAG, "Starting clock");
   this->tof_available_ = false;
   // Put the TUSS4470 ready for burst, it will trigger when clock is received in IO2
   write_register(0x1B, 0x01, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER = 1
