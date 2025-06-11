@@ -70,7 +70,7 @@ void UltrasonicWindSensor::update() {
   this->tof_available_ = false;
   // Put the TUSS4470 ready for burst, it will trigger when clock is received in IO2
   write_register(0x1B, 0x01, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER = 1, VDRV_TRIGGER = 0 (disable charge)
- 
+  delay(1);  // Small delay to allow the TUSS4470 to be ready for the burst
 
 
   //Start the timer
