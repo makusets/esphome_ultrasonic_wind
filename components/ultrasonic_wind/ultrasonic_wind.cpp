@@ -133,7 +133,7 @@ float UltrasonicWindSensor::calculate_speed_of_sound() {
 }
 
 float UltrasonicWindSensor::calculate_wind_speed_from_tof() {
-  float t = (tof_capture_time_us_ - burst_start_time_us_) / 1e6f;
+  float t = (tof_capture_time_us_ - burst_start_time_us_) / 1000000.0f;  // Convert microseconds to seconds
   float d = sensor_distance_mm_ / 1000.0f;
   float measured_speed = (d / t);  
   float sos = calculate_speed_of_sound();
