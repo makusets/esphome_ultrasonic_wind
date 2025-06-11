@@ -43,9 +43,9 @@ class UltrasonicWindSensor : public PollingComponent,
 
   float sensor_distance_mm_{200.0f};
 
-  uint32_t burst_start_time_us_{0};
+  uint32_t burst_start_cycle_{0};
   volatile bool tof_available_{false};
-  volatile uint32_t tof_capture_time_us_{0};
+  volatile uint32_t tof_capture_cycle_{0};
 
   static void IRAM_ATTR gpio_interrupt_handler(UltrasonicWindSensor *arg);
 //

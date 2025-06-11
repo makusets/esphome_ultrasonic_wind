@@ -1,6 +1,7 @@
 #include "ultrasonic_wind.h"
 #include "esphome/core/log.h"
 #include <bitset>
+#include "esp_cpu.h"
 
 namespace esphome {
 namespace ultrasonic_wind {
@@ -31,7 +32,7 @@ void UltrasonicWindSensor::setup() {
 }
 
 void IRAM_ATTR UltrasonicWindSensor::gpio_interrupt_handler(UltrasonicWindSensor *arg) {
-  arg->tof_capture_time_us_ = micros();
+  arg->tof_capture_cycle_ = esp_cpu_get_cycle_count(); // Capture the cycle count at the moment of the interrupt
   arg->tof_available_ = true;
 }
 
@@ -72,7 +73,7 @@ void UltrasonicWindSensor::update() {
 
 
   //Start the timer
-  this->burst_start_time_us_ = micros();
+  this->burst_start_cycle_= esp_cpu_get_cycle_count(); // Capture the cycle count at the moment of the burst start
   // Trigger the burst by toggling the burst pin (IO2) 1 times, each time with a 12us low and 11us high pulse
   // This generates a 40kHz signal on the burst pin (IO2) for the TUSS4470 and will start the ultrasonic burst in OUTA and OUTB
   // chosen values account for delay in the pin write operations and chosen experimentally
@@ -99,7 +100,7 @@ void UltrasonicWindSensor::update() {
   // If the echo is received, start the calculations
 
   // Calculate the time of flight (TOF) in microseconds
-  uint32_t tof_us = this->tof_capture_time_us_ - this->burst_start_time_us_;
+  uint32_t tof_us = (this->tof_capture_cycle_ - this->burst_start_cycle_)/ (esp_cpu_get_apb_freq() / 1000000); // Convert cycles to microseconds
   ESP_LOGD(TAG, "TOF captured: %u us", tof_us);
   
   // Calculate the wind speed and direction using the TOF and the distance to the sensor
