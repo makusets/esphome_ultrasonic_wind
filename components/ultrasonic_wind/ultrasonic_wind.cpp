@@ -48,6 +48,7 @@ void UltrasonicWindSensor::update() {
   write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3
   write_register(0x13, 0x02, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
   write_register(0x10, 0x00, 0, 0);  // Bandpass filter center frequency to KHz
+  write_register(0x12, 0x30, 0, 0);  // LOGAMP SLOPE 30: 3.3x 
 
   // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
   write_register(0x17, 0x10, 0, 0);  // 
