@@ -1,83 +1,34 @@
 esphome:
-  name: ultrasonic_wind_sensor
-  friendly_name: ultrasonic_wind_sensor
+  name: ultrasonic-wind-sensor
 
 esp32:
-  board: esp32s
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
 
-
-
-
-# Enable logging
 logger:
-  level: DEBUG
-
-# Enable Home Assistant API
-api:
-  encryption:
-    key: "your_encryption_key"
-
-ota:
-  password: "your_ota_password"
-
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-
-  # Enable fallback hotspot (captive portal) in case wifi connection fails
-  ap:
-    ap_timeout: 180s
-    ssid: "Toshiba-Ac"
-    password: "your_ap_password"
-
-captive_portal:
-
-i2c:
-  sda: GPIO21
-  scl: GPIO22
-  scan: True
-
-spi:
-  clk_pin: GPIO18
-  mosi_pin: GPIO23
-  miso_pin: GPIO19
+  level: INFO
 
 external_components:
   - source:
-      type: git
-      url: https://github.com/makusets/esphome_ultrasonic_wind
-    refresh: 0s  # Optional: force update every time
+      type: local
+      path: components
 
-sensor:
-  # Optional: publish BME280 values separately
-  - platform: bme280_i2c
-    temperature:
-      name: "Ambient Temperature"
-      id: bme_temp
-    pressure:
-      name: "Atmospheric Pressure"
-    humidity:
-      name: "Relative Humidity"
-      id: bme_hum
-    id: internal_bme
-    update_interval: 5s
+spi:
+  id: tuss_bus
+  clk_pin: GPIO6
+  mosi_pin: GPIO5
+  miso_pin: GPIO7
 
-  # Ultrasonic wind sensor via TUSS4470
-  - platform: ultrasonic_wind
-    cs_pin: GPIO5 
-    burst_pin: GPIO33
-    tof_interrupt_pin: GPIO14
-    temperature_sensor: bme_temp
-    humidity_sensor: bme_hum
-    sensor_distance: 200.0  # in mm
-    update_interval: 5s
-    wind_speed:
-      name: "Ultrasonic Wind Speed"
-      unit_of_measurement: "km/h"
-      icon: "mdi:weather-windy"
-    wind_direction:
-      name: "Ultrasonic Wind Direction"
-      unit_of_measurement: "°"
-      icon: "mdi:compass"
-
-    
+ultrasonic_wind:
+  spi_id: tuss_bus
+  update_interval: 5s
+  burst_pulses: 8
+  lna_gain: 20
+  bandpass_config: 0x06
+  logamp_config: 0x30
+  echo_threshold: 0
+  zero_cross_config: 0
+  blanking_us: 100
+  echo_timeout_us: 5000
+  quiet_time_ms: 10
