@@ -15,6 +15,7 @@ class UltrasonicWind : public PollingComponent {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   void set_spi_parent(spi::SPIComponent *parent) { spi_parent_ = parent; }
+  void set_measure_east_west(bool enabled) { measure_east_west_ = enabled; }
   void set_burst_pulses(uint8_t pulses) { burst_pulses_ = pulses; }
   void set_receiver_config(uint8_t gain, uint8_t bandpass, uint8_t logamp, uint8_t threshold, uint8_t zero_cross) {
     gain_ = gain;
@@ -47,12 +48,14 @@ class UltrasonicWind : public PollingComponent {
   static void IRAM_ATTR on_zero_cross(Channel *channel);
   void probe_channel_(uint8_t index);
   void start_path_();
+  void send_burst_(Channel &tx, Channel &rx);
   void finish_path_();
 
   spi::SPIComponent *spi_parent_{nullptr};
   Channel channels_[CHANNEL_COUNT];
   esp32::ESP32InternalGPIOPin io2_;
 
+  bool measure_east_west_{true};
   uint8_t burst_pulses_{8};
   uint8_t gain_{2};
   uint8_t bandpass_{0x06};

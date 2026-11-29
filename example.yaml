@@ -24,6 +24,7 @@ spi:
 ultrasonic_wind:
   spi_id: tuss_bus
   update_interval: 5s
+  measure_east_west: false
   burst_pulses: 8
   lna_gain: 20
   bandpass_config: 0x06
