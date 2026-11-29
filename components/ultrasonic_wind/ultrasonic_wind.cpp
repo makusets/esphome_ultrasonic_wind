@@ -1,244 +1,220 @@
 #include "ultrasonic_wind.h"
-#include "esphome/core/log.h"
-#include <bitset>
-#include "esp_timer.h"
 
+#include <cinttypes>
+#include "esp_timer.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 namespace esphome {
 namespace ultrasonic_wind {
 
 static const char *const TAG = "ultrasonic_wind";
 
+namespace {
+struct ChannelWiring {
+  const char *name;
+  gpio_num_t cs;
+  gpio_num_t out3;
+};
 
+constexpr ChannelWiring WIRING[] = {
+    {"N", GPIO_NUM_4, GPIO_NUM_2},
+    {"S", GPIO_NUM_18, GPIO_NUM_16},
+    {"E", GPIO_NUM_1, GPIO_NUM_23},
+    {"W", GPIO_NUM_14, GPIO_NUM_20},
+};
+constexpr uint8_t OPPOSITE[] = {1, 0, 3, 2};
 
-void UltrasonicWindSensor::setup() {
-  ESP_LOGI(TAG, "Setting up ultrasonic wind sensor...");
-  this->spi_setup();
-  delay(10);
-  // Configure burst pin for IO2 output (used to generate 40kHz falling edges)
-  this->burst_pin_->setup();
-  this->burst_pin_->digital_write(true);  // Set HIGH before CMD_TRIGGER (per datasheet)
-  // Set up GPIO interrupt for OUT4 (used to capture echo time)
-  this->interrupt_pin_->setup();
-  this->interrupt_pin_->attach_interrupt(UltrasonicWindSensor::gpio_interrupt_handler, this, gpio::INTERRUPT_RISING_EDGE);
+constexpr uint8_t BPF_CONFIG = 0x10;
+constexpr uint8_t LOGAMP_CONFIG = 0x12;
+constexpr uint8_t DEV_CTRL_2 = 0x13;
+constexpr uint8_t DEV_CTRL_3 = 0x14;
+constexpr uint8_t VDRV_CTRL = 0x16;
+constexpr uint8_t ECHO_INT_CONFIG = 0x17;
+constexpr uint8_t ZERO_CROSS_CONFIG = 0x18;
+constexpr uint8_t BURST_PULSE = 0x1A;
+constexpr uint8_t TOF_CONFIG = 0x1B;
+constexpr uint8_t DEV_STATUS = 0x1C;
+constexpr uint8_t DEVICE_ID = 0x1D;
+constexpr uint8_t REV_ID = 0x1E;
+constexpr uint8_t VDRV_READY = 0x08;
+constexpr uint8_t CMD_TRIGGER = 0x01;
+constexpr uint8_t MODE_0_CONFIG = 0x1C;
+constexpr uint8_t ECHO_COMPARATOR_ENABLE = 0x10;
+constexpr uint8_t ZERO_CROSS_ENABLE_AND_GATE = 0xC0;
 
-  // Set IO_MODE = 0 on TUSS4470: external burst control via clock on IO2 (burst_pin), done using SPI comms
-  write_register(0x14, 0x00, 0, 0);  // REG_DEV_CTRL_3
+void configure_pin(esp32::ESP32InternalGPIOPin &pin, gpio_num_t number, gpio::Flags flags) {
+  pin.set_pin(number);
+  pin.set_flags(flags);
+  pin.set_inverted(false);
+  pin.set_drive_strength(GPIO_DRIVE_CAP_2);
+  if (flags == gpio::FLAG_OUTPUT)
+    gpio_set_level(number, 1);
+  pin.setup();
+}
+}  // namespace
 
-  // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
-  write_register(0x17, 0x10, 0, 0);  // 
-
-  // Enable regulator
-  write_register(0x16, 0x00, 0, 0);  // VDRV_HI_Z = 0, level = 0x00 → 5V
+uint8_t UltrasonicWind::Channel::transfer_frame(uint16_t frame) {
+  if (__builtin_parity(static_cast<unsigned>(frame)) == 0)
+    frame |= 0x0100;
+  uint8_t bytes[] = {static_cast<uint8_t>(frame >> 8), static_cast<uint8_t>(frame)};
+  this->enable();
+  this->transfer_array(bytes, sizeof(bytes));
+  this->disable();
+  return bytes[1];
 }
 
-void IRAM_ATTR UltrasonicWindSensor::gpio_interrupt_handler(UltrasonicWindSensor *arg) {
-  arg->tof_capture_time_us_ = esp_timer_get_time(); // Capture the time at the moment of the interrupt
-  arg->tof_available_ = true;
+void UltrasonicWind::Channel::write_reg(uint8_t reg, uint8_t value) {
+  this->transfer_frame((uint16_t(reg) << 9) | value);
 }
 
-/***************************************************************
- Main loop function to trigger the ultrasonic burst and capture the echo time
- This function is called periodically by the ESPHome framework
- The component is a sensor, so it gets called depending on update_interval set in the YAML config
-****************************************************************/
-void UltrasonicWindSensor::update() {
+uint8_t UltrasonicWind::Channel::read_reg(uint8_t reg) {
+  return this->transfer_frame(0x8000 | (uint16_t(reg) << 9));
+}
 
-
-    // Set IO_MODE = 0 on TUSS4470: external burst control via clock on IO2 (burst_pin), done using SPI comms
-    // Disable driver pulse fault deglith time
-  write_register(0x14, 0x1C, 0, 0);  // REG_DEV_CTRL_3, disable deglth time, IO_MODE = 0
-  write_register(0x13, 0x02, 0, 0);  // REG_DEV_CTRL_2, set LNA gain 0:15, 1:10, 2:20, 3:12.5
-  write_register(0x10, 0x06, 0, 0);  // Bandpass filter center frequency to 00: 40 - 04: 50KHz
-  write_register(0x12, 0x30, 0, 0);  // LOGAMP SLOPE 30: 3.3x 
-
-  // Enable echo interrupt (OUT4) output on TUSS4470 and set threshold level, done using SPI comms
-  write_register(0x17, 0x10, 0, 0);  // 
-
-  // Enable charging regulator to drive transducer
-  write_register(0x16, 0x40, 0, 0);  // Disable automatic charhing after burst, VDRV_HI_Z = 0, level = 0x00 → 5V
-  write_register(0x1B, 0x02, 0, 0); // REG_TOF_CONFIG, charge, VDRV_TRIGGER = 1
-  delay(1);   // Small delay to allow VDRV regulator to charge
-  read_register(0x1B, 1, 0);
-  // Check if VDRV is ready
-  if (!this->vdrv_ready_) {
-    ESP_LOGW(TAG, "VDRV not ready");
-    //return;  // Skip triggering if not ready
+void UltrasonicWind::setup() {
+  configure_pin(this->io2_, GPIO_NUM_0, gpio::FLAG_OUTPUT);
+  // Deselect every chip before the first transaction on the shared bus.
+  for (uint8_t index = 0; index < CHANNEL_COUNT; index++) {
+    auto &channel = this->channels_[index];
+    channel.owner = this;
+    configure_pin(channel.cs, WIRING[index].cs, gpio::FLAG_OUTPUT);
+    channel.cs.digital_write(true);
   }
-  
-  //ESP_LOGI(TAG, "Starting clock");
-  this->tof_available_ = false;
-  // Put the TUSS4470 ready for burst, it will trigger when clock is received in IO2
-  write_register(0x1B, 0x01, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER = 1, VDRV_TRIGGER = 0 (disable charge)
-  delay(1);  // Small delay to allow the TUSS4470 to be ready for the burst
-
-
-  //Start the timer
-  this->burst_start_time_us_ = esp_timer_get_time(); // Capture the time at the moment of the burst start
-  // Trigger the burst by toggling the burst pin (IO2) 1 times, each time with a 12us low and 11us high pulse
-  // This generates a 40kHz signal on the burst pin (IO2) for the TUSS4470 and will start the ultrasonic burst in OUTA and OUTB
-  // chosen values account for delay in the pin write operations and chosen experimentally
-  this->burst_pin_->digital_write(true);
-  delayMicroseconds(11);
-  this->burst_pin_->digital_write(false);
-  delayMicroseconds(12);
-
-  // Wait for the echo to be captured
-  // The interrupt handler will set tof_available_ to true when the echo is received
-  for (int i = 0; i < 50; i++) {
-    if (this->tof_available_) break;
-    delayMicroseconds(100);
+  for (uint8_t index = 0; index < CHANNEL_COUNT; index++) {
+    auto &channel = this->channels_[index];
+    channel.set_spi_parent(this->spi_parent_);
+    channel.set_cs_pin(&channel.cs);
+    channel.spi_setup();
+    this->probe_channel_(index);
+    if (channel.online) {
+      configure_pin(channel.out3, WIRING[index].out3, gpio::FLAG_INPUT);
+      InternalGPIOPin &out3 = channel.out3;
+      out3.attach_interrupt(on_zero_cross, &channel, gpio::INTERRUPT_RISING_EDGE);
+    }
   }
-  // If the echo is not received within 5ms, assume no echo was received and quit the update function
-  if (!this->tof_available_) {
-    ESP_LOGW(TAG, "No echo received");
-    read_register(0x1B, 1, 1);
-      //Reset the TUSS4470 as per datasheet
-    write_register(0x1B, 0x00, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER_OFF
+}
+
+void UltrasonicWind::probe_channel_(uint8_t index) {
+  auto &channel = this->channels_[index];
+  if (!channel.spi_is_ready()) {
+    ESP_LOGE(TAG, "%s TUSS4470: failed to register SPI device", WIRING[index].name);
     return;
   }
-  // If the echo is received, start the calculations
 
-  // Calculate the time of flight (TOF) in microseconds
-  uint32_t tof_us = (this->tof_capture_time_us_ - this->burst_start_time_us_);
-  ESP_LOGD(TAG, "TOF captured: %u us", tof_us);
-  
-  // Calculate the wind speed and direction using the TOF and the distance to the sensor
-  float wind_speed = calculate_wind_speed_from_tof(tof_us);
-  float wind_direction = 90.0f;  // Placeholder for wind direction calculation, currently set to 90 degrees (east)
-
-  ESP_LOGI(TAG, "Wind speed: %.2f km/h, Wind direction: %.2f degrees", wind_speed, wind_direction);
-  ESP_LOGI(TAG, "Temperature: %.2f °C, Humidity: %.2f %%", temp_sensor_ ? temp_sensor_->state : 0.0f, hum_sensor_ ? hum_sensor_->state : 0.0f);
- 
-
-
-  if (this->wind_speed_sensor_ != nullptr)
-    this->wind_speed_sensor_->publish_state(wind_speed);
-  
-
-  if (this->wind_direction_sensor_ != nullptr)
-    this->wind_direction_sensor_->publish_state(wind_direction);
-
-  //Reset the TUSS4470 as per datasheet
-  write_register(0x1B, 0x00, 0, 0);  // REG_TOF_CONFIG, CMD_TRIGGER_OFF
-
-}
-
-
-
-float UltrasonicWindSensor::calculate_speed_of_sound() {
-  float T = (temp_sensor_ && temp_sensor_->has_state()) ? temp_sensor_->state : 20.0f;
-
-  float RH = (hum_sensor_ && hum_sensor_->has_state()) ? hum_sensor_->state : 50.0f;
-  return 331.3f + 0.606f * T + 0.0124f * RH;
-}
-
-float UltrasonicWindSensor::calculate_wind_speed_from_tof(uint32_t tof) {
-  float t = tof / 1000000.0f;  // Convert microseconds to seconds
-  float d = sensor_distance_mm_ / 1000.0f;
-  float measured_speed = (d / t);  
-  float sos = calculate_speed_of_sound();
-  ESP_LOGD(TAG, "TOF: %u us, Distance: %.2f m", tof, d);
-  ESP_LOGD(TAG, "Time of flight: %.6f s", t);
-  ESP_LOGI(TAG, "Measured speed: %.2f m/s", measured_speed);
-  ESP_LOGI(TAG, "speed of sound: %.2f m/s", sos);
-
-  return clamp((d / t) - sos, -20.0f, 20.0f) * 3.6f;
-}
-
-//calculate the odd parity bit for a 16-bit word before sending it to the TUSS4470 through SPI
-// The odd parity bit is set to 1 if the number of 1 bits in the word is even, and 0 if it is odd
-static uint8_t calculate_odd_parity(uint16_t frame_without_parity) {
-  uint16_t masked = frame_without_parity & ~(1 << 8);  // Mask out bit 8
-  uint8_t count = 0;
-  for (uint8_t i = 0; i < 16; i++) {
-    count += (masked >> i) & 0x1;
+  const uint8_t id = channel.read_reg(DEVICE_ID);
+  const uint8_t revision = channel.read_reg(REV_ID);
+  // Verify two distinct values in a writable register. A floating MISO or
+  // a stuck value cannot pass both checks. Both values retain IO_MODE = 0.
+  channel.write_reg(TOF_CONFIG, 0);
+  channel.write_reg(DEV_CTRL_3, 0);
+  const uint8_t first = channel.read_reg(DEV_CTRL_3) & 0x1F;
+  channel.write_reg(DEV_CTRL_3, MODE_0_CONFIG);
+  const uint8_t second = channel.read_reg(DEV_CTRL_3) & 0x1F;
+  const uint8_t status = channel.read_reg(DEV_STATUS);
+  channel.online = first == 0 && second == MODE_0_CONFIG;
+  if (!channel.online) {
+    ESP_LOGE(TAG, "%s TUSS4470: SPI readback failed (ID=0x%02X, rev=0x%02X, status=0x%02X, readback=0x%02X/0x%02X)",
+             WIRING[index].name, id, revision, status, first, second);
+    return;
   }
-  return (count % 2 == 0) ? 1 : 0;  // Set parity to 1 if even (to force odd)
+  ESP_LOGI(TAG, "%s TUSS4470: SPI OK (ID=0x%02X, rev=0x%02X, status=0x%02X)", WIRING[index].name, id, revision,
+           status);
+  if ((status & 0x07) != 0)
+    ESP_LOGW(TAG, "%s TUSS4470: startup fault bits 0x%02X", WIRING[index].name, status & 0x07);
+
+  channel.write_reg(BPF_CONFIG, this->bandpass_);
+  channel.write_reg(LOGAMP_CONFIG, this->logamp_);
+  channel.write_reg(DEV_CTRL_2, this->gain_);
+  channel.write_reg(VDRV_CTRL, 0);
+  channel.write_reg(ECHO_INT_CONFIG, ECHO_COMPARATOR_ENABLE | this->threshold_);
+  channel.write_reg(ZERO_CROSS_CONFIG, ZERO_CROSS_ENABLE_AND_GATE | this->zero_cross_);
+  channel.write_reg(BURST_PULSE, this->burst_pulses_);
 }
 
-// write register to TUSS4470 using SPI
-void UltrasonicWindSensor::write_register(uint8_t reg, uint8_t value, bool update_status, bool log_output) {
-  // Construct 16-bit frame: [15:R/W=0][14–9:addr][8:parity][7–0:data]
-  uint16_t frame = ((reg & 0x3F) << 9) | value;
-
-  if (calculate_odd_parity(frame)) {
-    frame |= (1 << 8);  // Set parity bit to ensure total odd parity
-  }
-
-  uint8_t high = frame >> 8;
-  uint8_t low  = frame & 0xFF;
-
-  this->enable();
-  uint8_t resp_hi = this->transfer_byte(high);
-  uint8_t resp_lo = this->transfer_byte(low);
-  this->disable();
-
-  uint16_t response = (resp_hi << 8) | resp_lo;
-
-  // Optional update status and logs
-  if (update_status) {
-  this->update_status_from_response(response, log_output);
-  }
-
-
-}
-
-//Read register through SPI
-uint8_t UltrasonicWindSensor::read_register(uint8_t reg, bool update_status, bool log_output) {
-  uint8_t cmd[2];
-  cmd[0] = ((reg & 0x3F) << 2) | 0x01;  // R/W = 1
-  cmd[1] = 0x00;
-
-  uint16_t parity_frame = ((uint16_t)cmd[0] << 8) | cmd[1];
-  if (calculate_odd_parity(parity_frame)) {
-  cmd[0] |= (1 << 1);  // set parity bit
-  }
-
-  this->enable();
-  uint8_t resp_hi = this->transfer_byte(cmd[0]);
-  uint8_t resp_lo = this->transfer_byte(cmd[1]);
-  this->disable();
-
-  uint16_t response = (resp_hi << 8) | resp_lo;
-  uint8_t value = response & 0xFF;
-
-  // Optional update status and logs
-  if (update_status) {
-  this->update_status_from_response(response, log_output);
-  }
-  return value;
-}
-//update status from the first 7 bits of any response, either in read or write
-void UltrasonicWindSensor::update_status_from_response(uint16_t response, bool log_output = true) {
-  this->tuss4470_spi_error_     = (response >> 15) & 0x01;
-  this->vdrv_ready_             = (response >> 14) & 0x01;
-  this->pulse_num_fault_        = (response >> 13) & 0x01;
-  this->driver_fault_           = (response >> 12) & 0x01;
-  this->eeprom_crc_fault_       = (response >> 11) & 0x01;
-  this->dev_state_              = (response >> 9)  & 0x03;
-
-  if (!log_output) return;
-
-  // Optional logging
-
-  if (this->tuss4470_spi_error_)      ESP_LOGW(TAG, "TUSS4470: Previous SPI parity error detected");
-  if (this->pulse_num_fault_)         ESP_LOGW(TAG, "TUSS4470: Pulse number fault (burst ended early)");
-  if (this->driver_fault_)            ESP_LOGW(TAG, "TUSS4470: Driver fault detected");
-  if (this->eeprom_crc_fault_)        ESP_LOGW(TAG, "TUSS4470: EEPROM CRC fault");
-  if (this->vdrv_ready_)              ESP_LOGD(TAG, "TUSS4470: VDRV regulator is ready");
-
-  switch (this->dev_state_) {
-    case 0x00: ESP_LOGD(TAG, "TUSS4470: DEV_STATE = LISTEN"); break;
-    case 0x01: ESP_LOGD(TAG, "TUSS4470: DEV_STATE = BURST"); break;
-    case 0x02: ESP_LOGD(TAG, "TUSS4470: DEV_STATE = STANDBY"); break;
-    case 0x03: ESP_LOGD(TAG, "TUSS4470: DEV_STATE = SLEEP"); break;
+void IRAM_ATTR UltrasonicWind::on_zero_cross(Channel *channel) {
+  auto *self = channel->owner;
+  if (self->listening_ != channel || self->captured_)
+    return;
+  const uint32_t elapsed = static_cast<uint32_t>(esp_timer_get_time()) - self->burst_started_us_;
+  if (elapsed >= self->blanking_us_ && elapsed < self->timeout_us_) {
+    self->tof_us_ = elapsed;
+    self->captured_ = true;
   }
 }
 
+void UltrasonicWind::update() {
+  if (this->state_ == State::IDLE) {
+    this->path_ = 0;
+    this->start_path_();
+  }
+}
 
+void UltrasonicWind::loop() {
+  if (this->state_ == State::WAITING && (this->captured_ ||
+      static_cast<uint32_t>(esp_timer_get_time()) - this->burst_started_us_ >= this->timeout_us_)) {
+    this->finish_path_();
+  }
+  if (this->state_ == State::QUIET && millis() - this->quiet_started_ms_ >= this->quiet_ms_) {
+    if (++this->path_ < CHANNEL_COUNT)
+      this->start_path_();
+    else
+      this->state_ = State::IDLE;
+  }
+}
 
+void UltrasonicWind::start_path_() {
+  auto &tx = this->channels_[this->path_];
+  const uint8_t receiver = OPPOSITE[this->path_];
+  auto &rx = this->channels_[receiver];
+  if (!tx.online || !rx.online || (tx.read_reg(DEV_STATUS) & VDRV_READY) == 0) {
+    ESP_LOGW(TAG, "%s->%s skipped: %s", WIRING[this->path_].name, WIRING[receiver].name,
+             !tx.online || !rx.online ? "chip did not pass SPI check" : "TX VDRV not ready");
+    this->quiet_started_ms_ = millis();
+    this->state_ = State::QUIET;
+    return;
+  }
 
+  // The receiver and the two unused chips stay untriggered. All four IO2
+  // inputs see the same clock, but only the chip with CMD_TRIGGER set drives.
+  tx.write_reg(TOF_CONFIG, CMD_TRIGGER);
+  {
+    InterruptLock lock;
+    this->captured_ = false;
+    this->burst_started_us_ = static_cast<uint32_t>(esp_timer_get_time());
+    this->listening_ = &rx;
+    this->io2_.digital_write(false);
+  }
+  // The TI mode-0 example sends one extra clock cycle to complete the burst.
+  for (uint8_t pulse = 0; pulse <= this->burst_pulses_; pulse++) {
+    if (pulse != 0)
+      this->io2_.digital_write(false);
+    delayMicroseconds(12);
+    this->io2_.digital_write(true);
+    delayMicroseconds(13);
+  }
+  tx.write_reg(TOF_CONFIG, 0);
+  this->state_ = State::WAITING;
+}
+
+void UltrasonicWind::finish_path_() {
+  bool captured;
+  uint32_t tof;
+  {
+    InterruptLock lock;
+    this->listening_ = nullptr;
+    captured = this->captured_;
+    tof = this->tof_us_;
+  }
+  const char *tx = WIRING[this->path_].name;
+  const char *rx = WIRING[OPPOSITE[this->path_]].name;
+  if (captured)
+    ESP_LOGI(TAG, "%s->%s TOF: %" PRIu32 " us", tx, rx, tof);
+  else
+    ESP_LOGW(TAG, "%s->%s: no OUT3 edge within %" PRIu32 " us", tx, rx, this->timeout_us_);
+  this->quiet_started_ms_ = millis();
+  this->state_ = State::QUIET;
+}
 
 }  // namespace ultrasonic_wind
 }  // namespace esphome
