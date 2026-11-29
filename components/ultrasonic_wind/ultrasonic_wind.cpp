@@ -23,6 +23,7 @@ constexpr ChannelWiring WIRING[] = {
     {"E", GPIO_NUM_1, GPIO_NUM_23},
     {"W", GPIO_NUM_14, GPIO_NUM_20},
 };
+constexpr uint8_t NORTH_SOUTH_PATH_COUNT = 2;
 constexpr uint8_t OPPOSITE[] = {1, 0, 3, 2};
 
 constexpr uint8_t BPF_CONFIG = 0x10;
@@ -37,6 +38,8 @@ constexpr uint8_t TOF_CONFIG = 0x1B;
 constexpr uint8_t DEV_STATUS = 0x1C;
 constexpr uint8_t DEVICE_ID = 0x1D;
 constexpr uint8_t REV_ID = 0x1E;
+constexpr uint8_t TUSS4470_DEVICE_ID = 0xB9;
+constexpr uint8_t VDRV_5V_CONFIG = 0x00;
 constexpr uint8_t VDRV_READY = 0x08;
 constexpr uint8_t CMD_TRIGGER = 0x01;
 constexpr uint8_t MODE_0_CONFIG = 0x1C;
@@ -104,6 +107,11 @@ void UltrasonicWind::probe_channel_(uint8_t index) {
 
   const uint8_t id = channel.read_reg(DEVICE_ID);
   const uint8_t revision = channel.read_reg(REV_ID);
+  if (id != TUSS4470_DEVICE_ID) {
+    ESP_LOGE(TAG, "%s TUSS4470 on CS GPIO%u: device ID 0x%02X, expected 0x%02X (revision=0x%02X)",
+             WIRING[index].name, static_cast<unsigned>(WIRING[index].cs), id, TUSS4470_DEVICE_ID, revision);
+    return;
+  }
   // Verify two distinct values in a writable register. A floating MISO or
   // a stuck value cannot pass both checks. Both values retain IO_MODE = 0.
   channel.write_reg(TOF_CONFIG, 0);
@@ -126,7 +134,7 @@ void UltrasonicWind::probe_channel_(uint8_t index) {
   channel.write_reg(BPF_CONFIG, this->bandpass_);
   channel.write_reg(LOGAMP_CONFIG, this->logamp_);
   channel.write_reg(DEV_CTRL_2, this->gain_);
-  channel.write_reg(VDRV_CTRL, 0);
+  channel.write_reg(VDRV_CTRL, VDRV_5V_CONFIG);
   channel.write_reg(ECHO_INT_CONFIG, ECHO_COMPARATOR_ENABLE | this->threshold_);
   channel.write_reg(ZERO_CROSS_CONFIG, ZERO_CROSS_ENABLE_AND_GATE | this->zero_cross_);
   channel.write_reg(BURST_PULSE, this->burst_pulses_);
@@ -156,7 +164,8 @@ void UltrasonicWind::loop() {
     this->finish_path_();
   }
   if (this->state_ == State::QUIET && millis() - this->quiet_started_ms_ >= this->quiet_ms_) {
-    if (++this->path_ < CHANNEL_COUNT)
+    const uint8_t path_count = this->measure_east_west_ ? CHANNEL_COUNT : NORTH_SOUTH_PATH_COUNT;
+    if (++this->path_ < path_count)
       this->start_path_();
     else
       this->state_ = State::IDLE;
@@ -167,13 +176,26 @@ void UltrasonicWind::start_path_() {
   auto &tx = this->channels_[this->path_];
   const uint8_t receiver = OPPOSITE[this->path_];
   auto &rx = this->channels_[receiver];
-  if (!tx.online || !rx.online || (tx.read_reg(DEV_STATUS) & VDRV_READY) == 0) {
-    ESP_LOGW(TAG, "%s->%s skipped: %s", WIRING[this->path_].name, WIRING[receiver].name,
-             !tx.online || !rx.online ? "chip did not pass SPI check" : "TX VDRV not ready");
-    this->quiet_started_ms_ = millis();
-    this->state_ = State::QUIET;
-    return;
+  const char *tx_name = WIRING[this->path_].name;
+  const char *rx_name = WIRING[receiver].name;
+  if (!tx.online || !rx.online) {
+    ESP_LOGW(TAG, "%s->%s skipped: SPI check failed (TX %s, RX %s)", tx_name, rx_name,
+             tx.online ? "OK" : "failed", rx.online ? "OK" : "failed");
+  } else {
+    const uint8_t status = tx.read_reg(DEV_STATUS);
+    if ((status & VDRV_READY) != 0) {
+      this->send_burst_(tx, rx);
+      return;
+    }
+    const uint8_t control = tx.read_reg(VDRV_CTRL);
+    ESP_LOGW(TAG, "%s->%s skipped: TX VDRV not ready (DEV_STAT=0x%02X, VDRV_CTRL=0x%02X; target %u V)",
+             tx_name, rx_name, status, control, 5U + (control & 0x0F));
   }
+  this->quiet_started_ms_ = millis();
+  this->state_ = State::QUIET;
+}
+
+void UltrasonicWind::send_burst_(Channel &tx, Channel &rx) {
 
   // The receiver and the two unused chips stay untriggered. All four IO2
   // inputs see the same clock, but only the chip with CMD_TRIGGER set drives.

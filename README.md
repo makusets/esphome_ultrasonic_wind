@@ -13,6 +13,12 @@ The chips share SPI (SCLK GPIO6, SDI/MOSI GPIO5, SDO/MISO GPIO7) and one 40 kHz 
 
 At startup, each chip is selected separately. The log reports its device ID, revision, status, and whether it returned both test values written to its control register. A path is skipped if either chip fails this check or the transmitter's VDRV is unready.
 
-Each scan attempts N→S, S→N, E→W, and W→E. The shared IO2 clock reaches all four chips. Only the armed transmitter drives its transducer. The opposite receiver's first rising OUT3 edge after the blanking window ends is timestamped relative to the first IO2 falling edge. OUT3's zero-crossing output is gated by the chip's internal echo comparator. The log reports raw microseconds or a timeout for each attempted path.
+Each scan attempts N→S and S→N. With `measure_east_west: true` (the default), it also attempts E→W and W→E. The example disables east–west measurements for bring-up with a faulty West chip. All four chips are still probed at startup. The shared IO2 clock reaches all four chips. Only the armed transmitter drives its transducer. The opposite receiver's first rising OUT3 edge after the blanking window ends is timestamped relative to the first IO2 falling edge. OUT3's zero-crossing output is gated by the chip's internal echo comparator. The log reports raw microseconds or a timeout for each attempted path.
 
 `burst_pulses` sets the transmit pulse count. Receiver options include `lna_gain` (10, 12.5, 15, or 20), the comparator's `echo_threshold` selector (0–15), and raw register fields `bandpass_config` (0x10), `logamp_config` (0x12) and `zero_cross_config` (bits 5:0 of 0x18). `blanking_us`, `echo_timeout_us`, and `quiet_time_ms` control timing. Tune these settings for the spacing and ringing of the installed transducers.
+
+## Bring-up diagnostics
+
+Each TUSS4470 must return device ID `0xB9` and pass the control-register write/readback check. If a direction reports a failed SPI check, use the startup log to identify the chip and check its local supply, ground, chip select, and SDO connection.
+
+`TX VDRV not ready` means that SPI probing passed and the transmitting chip reports its driver supply below the selected voltage. Check `DEV_STAT` and `VDRV_CTRL` in the log, then measure VPWR and VDRV at that chip. With the internal regulator set to its minimum 5 V target, TI specifies VPWR above the VDRV target and characterizes the regulator with VPWR more than 100 mV above VDRV. A nominal 5 V VPWR rail may provide insufficient headroom. See the TUSS4470 datasheet sections 6.5 and 7.3.1.
