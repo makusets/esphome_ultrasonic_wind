@@ -11,8 +11,9 @@ logger:
 
 external_components:
   - source:
-      type: local
-      path: components
+      type: git
+      url: https://github.com/makusets/esphome_ultrasonic_wind.git
+      ref: main
 
 spi:
   id: tuss_bus
