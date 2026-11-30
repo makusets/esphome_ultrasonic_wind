@@ -1,36 +1,69 @@
 esphome:
+  # Node name used by ESPHome. Use lowercase letters, digits, and hyphens.
   name: ultrasonic-wind-sensor
 
 esp32:
+  # ESPHome's ESP32-C6 build target. The component uses the Pico carrier pin map.
   board: esp32-c6-devkitc-1
   framework:
+    # Build with Espressif's ESP-IDF framework.
     type: esp-idf
 
 logger:
+  # INFO shows startup diagnostics and TOF readings. Use DEBUG for more detail.
   level: INFO
 
 external_components:
   - source:
+      # Fetch the component from a Git repository.
       type: git
+      # Repository containing the ultrasonic_wind component.
       url: https://github.com/makusets/esphome_ultrasonic_wind.git
+      # Branch, tag, or commit to fetch. main tracks the merged version.
       ref: main
 
 spi:
+  # ESPHome ID for the bus shared by the four TUSS4470s.
   id: tuss_bus
+  # Shared SPI clock (SCLK).
   clk_pin: GPIO6
+  # Controller output to each TUSS4470's SDI.
   mosi_pin: GPIO5
+  # Controller input from the chips' shared SDO.
   miso_pin: GPIO7
 
 ultrasonic_wind:
+  # Optional component ID for ESPHome lambdas. ESPHome generates one if omitted.
+  # id: wind_tof
+  # Match the ID declared under spi above. Chip-select and OUT3 pins are fixed.
   spi_id: tuss_bus
+  # Time between attempts to start a new scan.
   update_interval: 5s
+  # false runs N→S and S→N only. true also runs E→W and W→E.
+  # All four chips are still probed at startup.
   measure_east_west: false
+  # Number of nominal 40 kHz pulses in one burst. Enter an integer from 1 to 63.
   burst_pulses: 8
+  # Receiver input gain in V/V. Choose 10, 12.5, 15, or 20.
   lna_gain: 20
+  # Raw BPF_CONFIG_1 register (0x10). TI lists 56.75 kHz for 0x06 and
+  # 40.64 kHz for 0x00. Choose the setting that gives the best receive envelope.
   bandpass_config: 0x06
+  # Raw DEV_CTRL_1 register (0x12). Bits 6:4 select log-amp slope and bits 3:0
+  # select intercept. Bit 7 enables overriding the factory settings.
   logamp_config: 0x30
-  echo_threshold: 0
+  # OUT4 echo comparator threshold. Enter an integer from 0 to 15, in 40 mV steps.
+  # Threshold = 0.40 V + 0.04 V × setting (7 gives 0.68 V).
+  # Choose a value above idle VOUT and below the received burst peak so OUT4
+  # stays low between bursts and goes high when the receiver detects one.
+  echo_threshold: 7
+  # Lower six bits of ZC_CONFIG (0x18), for input, comparator stage and
+  # hysteresis. 0x00 selects stage 0 and 30 mV. 0x14 uses TI's reset stage and
+  # 230 mV. The component sets the OUT3 enable and echo-gating bits.
   zero_cross_config: 0
+  # Ignore rising OUT3 edges during this many microseconds after burst start.
   blanking_us: 100
+  # Latest accepted edge in microseconds from burst start. Must exceed blanking_us.
   echo_timeout_us: 5000
+  # Delay after each direction before starting the next one, in milliseconds.
   quiet_time_ms: 10

@@ -28,7 +28,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional("bandpass_config", default=0x06): cv.int_range(min=0, max=255),
             cv.Optional("logamp_config", default=0x30): cv.int_range(min=0, max=255),
-            cv.Optional("echo_threshold", default=0): cv.int_range(min=0, max=15),
+            cv.Optional("echo_threshold", default=7): cv.int_range(min=0, max=15),
             cv.Optional("zero_cross_config", default=0): cv.int_range(min=0, max=63),
             cv.Optional("blanking_us", default=100): cv.int_range(min=0, max=100000),
             cv.Optional("echo_timeout_us", default=5000): cv.int_range(min=1, max=100000),
