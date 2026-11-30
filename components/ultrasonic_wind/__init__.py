@@ -21,6 +21,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(UltrasonicWind),
             cv.GenerateID(CONF_SPI_ID): cv.use_id(spi.SPIComponent),
+            cv.Optional("south_to_north_only", default=False): cv.boolean,
             cv.Optional("measure_east_west", default=True): cv.boolean,
             cv.Optional("burst_pulses", default=8): cv.int_range(min=1, max=63),
             cv.Optional("lna_gain", default=20): cv.enum(
@@ -48,6 +49,7 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_spi_parent(await cg.get_variable(config[CONF_SPI_ID])))
+    cg.add(var.set_south_to_north_only(config["south_to_north_only"]))
     cg.add(var.set_measure_east_west(config["measure_east_west"]))
     cg.add(var.set_burst_pulses(config["burst_pulses"]))
     cg.add(

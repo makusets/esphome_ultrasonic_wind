@@ -23,6 +23,7 @@ constexpr ChannelWiring WIRING[] = {
     {"E", GPIO_NUM_1, GPIO_NUM_23},
     {"W", GPIO_NUM_14, GPIO_NUM_20},
 };
+constexpr uint8_t SOUTH_PATH = 1;
 constexpr uint8_t NORTH_SOUTH_PATH_COUNT = 2;
 constexpr uint8_t OPPOSITE[] = {1, 0, 3, 2};
 
@@ -184,7 +185,7 @@ void IRAM_ATTR UltrasonicWind::on_zero_cross(Channel *channel) {
 
 void UltrasonicWind::update() {
   if (this->state_ == State::IDLE) {
-    this->path_ = 0;
+    this->path_ = this->south_to_north_only_ ? SOUTH_PATH : 0;
     this->start_path_();
   }
 }
@@ -199,7 +200,7 @@ void UltrasonicWind::loop() {
   }
   if (this->state_ == State::QUIET && millis() - this->quiet_started_ms_ >= this->quiet_ms_) {
     const uint8_t path_count = this->measure_east_west_ ? CHANNEL_COUNT : NORTH_SOUTH_PATH_COUNT;
-    if (++this->path_ < path_count)
+    if (!this->south_to_north_only_ && ++this->path_ < path_count)
       this->start_path_();
     else
       this->state_ = State::IDLE;
