@@ -8,7 +8,7 @@ The chips share SPI (SCLK GPIO6, SDI/MOSI GPIO5, SDO/MISO GPIO7) and one 40 kHz 
 | --- | --- | --- |
 | North | GPIO4 | GPIO2 |
 | East | GPIO1 | GPIO23 |
-| South | GPIO18 | GPIO16 |
+| South | GPIO18 | GPIO8 (Pico header pin 11) |
 | West | GPIO14 | GPIO20 |
 
 At startup, each chip is selected separately. The log reports its device ID, revision, status, and whether it returned both test values written to its control register. A path is skipped if either chip fails this check or the transmitter's VDRV is unready.
