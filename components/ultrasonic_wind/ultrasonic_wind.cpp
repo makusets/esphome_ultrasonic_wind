@@ -154,7 +154,18 @@ void UltrasonicWind::probe_channel_(uint8_t index) {
     channel.online = false;
     return;
   }
-  channel.write_reg(ECHO_INT_CONFIG, ECHO_COMPARATOR_ENABLE | this->threshold_);
+  const uint8_t echo_config = ECHO_COMPARATOR_ENABLE | this->threshold_;
+  channel.write_reg(ECHO_INT_CONFIG, echo_config);
+  const uint16_t echo_response = channel.read_frame(ECHO_INT_CONFIG);
+  if ((echo_response & PREVIOUS_FRAME_PARITY_ERROR) != 0 ||
+      static_cast<uint8_t>(echo_response) != echo_config) {
+    ESP_LOGE(TAG, "%s TUSS4470: ECHO_INT_CONFIG write failed (expected 0x%02X, SPI response=0x%04X)",
+             WIRING[index].name, echo_config, echo_response);
+    channel.online = false;
+    return;
+  }
+  ESP_LOGI(TAG, "%s TUSS4470: OUT4 threshold %u mV (ECHO_INT_CONFIG=0x%02X)", WIRING[index].name,
+           400U + 40U * this->threshold_, echo_config);
   channel.write_reg(ZERO_CROSS_CONFIG, ZERO_CROSS_ENABLE_AND_GATE | this->zero_cross_);
   // The MCU sets the burst length with IO2 and ends it by clearing CMD_TRIGGER.
   channel.write_reg(BURST_PULSE, 0);

@@ -63,7 +63,7 @@ class UltrasonicWind : public PollingComponent {
   uint8_t gain_{2};
   uint8_t bandpass_{0x06};
   uint8_t logamp_{0x30};
-  uint8_t threshold_{0};
+  uint8_t threshold_{7};
   uint8_t zero_cross_{0};
   uint32_t blanking_us_{100};
   uint32_t timeout_us_{5000};
