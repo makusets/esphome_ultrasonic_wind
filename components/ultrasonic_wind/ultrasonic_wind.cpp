@@ -42,7 +42,11 @@ constexpr uint8_t TUSS4470_DEVICE_ID = 0xB9;
 // 5 V, 10 mA; disable automatic recharge after the burst.
 constexpr uint8_t VDRV_MANUAL_CHARGE = 0x40;
 constexpr uint8_t VDRV_TRIGGER = 0x02;
-constexpr int64_t VDRV_READY_TIMEOUT_US = 2000;
+// Allow time for the datasheet's power-up/wake transition before giving up.
+constexpr int64_t VDRV_READY_TIMEOUT_US = 64000;
+constexpr uint16_t PREVIOUS_FRAME_PARITY_ERROR = 0x8000;
+constexpr uint16_t DEVICE_STATE_MASK = 0x0600;
+constexpr uint16_t DEVICE_STATE_LISTEN = 0x0000;
 constexpr uint8_t VDRV_READY = 0x08;
 constexpr uint8_t CMD_TRIGGER = 0x01;
 constexpr uint8_t MODE_0_CONFIG = 0x1C;
@@ -60,14 +64,14 @@ void configure_pin(esp32::ESP32InternalGPIOPin &pin, gpio_num_t number, gpio::Fl
 }
 }  // namespace
 
-uint8_t UltrasonicWind::Channel::transfer_frame(uint16_t frame) {
+uint16_t UltrasonicWind::Channel::transfer_frame(uint16_t frame) {
   if (__builtin_parity(static_cast<unsigned>(frame)) == 0)
     frame |= 0x0100;
   uint8_t bytes[] = {static_cast<uint8_t>(frame >> 8), static_cast<uint8_t>(frame)};
   this->enable();
   this->transfer_array(bytes, sizeof(bytes));
   this->disable();
-  return bytes[1];
+  return (uint16_t(bytes[0]) << 8) | bytes[1];
 }
 
 void UltrasonicWind::Channel::write_reg(uint8_t reg, uint8_t value) {
@@ -75,6 +79,10 @@ void UltrasonicWind::Channel::write_reg(uint8_t reg, uint8_t value) {
 }
 
 uint8_t UltrasonicWind::Channel::read_reg(uint8_t reg) {
+  return static_cast<uint8_t>(this->read_frame(reg));
+}
+
+uint16_t UltrasonicWind::Channel::read_frame(uint8_t reg) {
   return this->transfer_frame(0x8000 | (uint16_t(reg) << 9));
 }
 
@@ -138,6 +146,14 @@ void UltrasonicWind::probe_channel_(uint8_t index) {
   channel.write_reg(LOGAMP_CONFIG, this->logamp_);
   channel.write_reg(DEV_CTRL_2, this->gain_);
   channel.write_reg(VDRV_CTRL, VDRV_MANUAL_CHARGE);
+  const uint16_t vdrv_response = channel.read_frame(VDRV_CTRL);
+  if ((vdrv_response & PREVIOUS_FRAME_PARITY_ERROR) != 0 ||
+      static_cast<uint8_t>(vdrv_response) != VDRV_MANUAL_CHARGE) {
+    ESP_LOGE(TAG, "%s TUSS4470: VDRV_CTRL write failed (expected 0x%02X, SPI response=0x%04X)",
+             WIRING[index].name, VDRV_MANUAL_CHARGE, vdrv_response);
+    channel.online = false;
+    return;
+  }
   channel.write_reg(ECHO_INT_CONFIG, ECHO_COMPARATOR_ENABLE | this->threshold_);
   channel.write_reg(ZERO_CROSS_CONFIG, ZERO_CROSS_ENABLE_AND_GATE | this->zero_cross_);
   // The MCU sets the burst length with IO2 and ends it by clearing CMD_TRIGGER.
@@ -163,6 +179,9 @@ void UltrasonicWind::update() {
 }
 
 void UltrasonicWind::loop() {
+  if (this->state_ == State::CHARGING) {
+    this->poll_charge_();
+  }
   if (this->state_ == State::WAITING && (this->captured_ ||
       static_cast<uint32_t>(esp_timer_get_time()) - this->burst_started_us_ >= this->timeout_us_)) {
     this->finish_path_();
@@ -185,23 +204,49 @@ void UltrasonicWind::start_path_() {
   if (!tx.online || !rx.online) {
     ESP_LOGW(TAG, "%s->%s skipped: SPI check failed (TX %s, RX %s)", tx_name, rx_name,
              tx.online ? "OK" : "failed", rx.online ? "OK" : "failed");
-  } else {
-    tx.write_reg(TOF_CONFIG, VDRV_TRIGGER);
-    const int64_t charge_started_us = esp_timer_get_time();
-    uint8_t status;
-    do {
-      status = tx.read_reg(DEV_STATUS);
-      if ((status & VDRV_READY) != 0) {
-        this->send_burst_(tx, rx);
-        return;
-      }
-      delayMicroseconds(10);
-    } while (esp_timer_get_time() - charge_started_us < VDRV_READY_TIMEOUT_US);
-    tx.write_reg(TOF_CONFIG, 0);
-    const uint8_t control = tx.read_reg(VDRV_CTRL);
-    ESP_LOGW(TAG, "%s->%s skipped: TX VDRV not ready after 2 ms (DEV_STAT=0x%02X, VDRV_CTRL=0x%02X; target %u V)",
-             tx_name, rx_name, status, control, 5U + (control & 0x0F));
+    this->begin_quiet_();
+    return;
   }
+
+  // TOF_CONFIG=0x02 clears sleep, standby and burst enable, and asserts
+  // VDRV_TRIGGER. Readback also reports parity errors on the preceding write.
+  tx.write_reg(TOF_CONFIG, VDRV_TRIGGER);
+  const uint16_t response = tx.read_frame(TOF_CONFIG);
+  if ((response & PREVIOUS_FRAME_PARITY_ERROR) != 0 || static_cast<uint8_t>(response) != VDRV_TRIGGER) {
+    tx.write_reg(TOF_CONFIG, 0);
+    ESP_LOGW(TAG, "%s->%s skipped: charge command rejected (TOF_CONFIG expected 0x%02X, SPI response=0x%04X)",
+             tx_name, rx_name, VDRV_TRIGGER, response);
+    this->begin_quiet_();
+    return;
+  }
+  this->charge_started_us_ = esp_timer_get_time();
+  this->state_ = State::CHARGING;
+  this->poll_charge_();
+}
+
+void UltrasonicWind::poll_charge_() {
+  auto &tx = this->channels_[this->path_];
+  const uint8_t receiver = OPPOSITE[this->path_];
+  const uint16_t response = tx.read_frame(DEV_STATUS);
+  const uint8_t status = static_cast<uint8_t>(response);
+  const uint16_t device_state = response & DEVICE_STATE_MASK;
+  if ((status & VDRV_READY) != 0 && device_state == DEVICE_STATE_LISTEN) {
+    this->send_burst_(tx, this->channels_[receiver]);
+    return;
+  }
+  if (esp_timer_get_time() - this->charge_started_us_ < VDRV_READY_TIMEOUT_US)
+    return;
+
+  const uint8_t tof_config = tx.read_reg(TOF_CONFIG);
+  const uint8_t vdrv_control = tx.read_reg(VDRV_CTRL);
+  tx.write_reg(TOF_CONFIG, 0);
+  ESP_LOGW(TAG, "%s->%s skipped: charge timeout (DEV_STAT=0x%02X, DEV_STATE=%u, TOF_CONFIG=0x%02X, VDRV_CTRL=0x%02X)",
+           WIRING[this->path_].name, WIRING[receiver].name, status, static_cast<unsigned>(device_state >> 9),
+           tof_config, vdrv_control);
+  this->begin_quiet_();
+}
+
+void UltrasonicWind::begin_quiet_() {
   this->quiet_started_ms_ = millis();
   this->state_ = State::QUIET;
 }
@@ -244,8 +289,7 @@ void UltrasonicWind::finish_path_() {
     ESP_LOGI(TAG, "%s->%s TOF: %" PRIu32 " us", tx, rx, tof);
   else
     ESP_LOGW(TAG, "%s->%s: no OUT3 edge within %" PRIu32 " us", tx, rx, this->timeout_us_);
-  this->quiet_started_ms_ = millis();
-  this->state_ = State::QUIET;
+  this->begin_quiet_();
 }
 
 }  // namespace ultrasonic_wind
