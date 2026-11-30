@@ -42,12 +42,15 @@ class UltrasonicWind : public PollingComponent {
 
     void write_reg(uint8_t reg, uint8_t value);
     uint8_t read_reg(uint8_t reg);
-    uint8_t transfer_frame(uint16_t frame);
+    uint16_t read_frame(uint8_t reg);
+    uint16_t transfer_frame(uint16_t frame);
   };
 
   static void IRAM_ATTR on_zero_cross(Channel *channel);
   void probe_channel_(uint8_t index);
   void start_path_();
+  void poll_charge_();
+  void begin_quiet_();
   void send_burst_(Channel &tx, Channel &rx);
   void finish_path_();
 
@@ -66,9 +69,10 @@ class UltrasonicWind : public PollingComponent {
   uint32_t timeout_us_{5000};
   uint32_t quiet_ms_{10};
 
-  enum class State : uint8_t { IDLE, WAITING, QUIET };
+  enum class State : uint8_t { IDLE, CHARGING, WAITING, QUIET };
   State state_{State::IDLE};
   uint8_t path_{0};
+  int64_t charge_started_us_{0};
   uint32_t quiet_started_ms_{0};
 
   Channel *volatile listening_{nullptr};
