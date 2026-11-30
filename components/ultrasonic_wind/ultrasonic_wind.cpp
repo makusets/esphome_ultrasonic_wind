@@ -53,6 +53,14 @@ constexpr uint8_t CMD_TRIGGER = 0x01;
 constexpr uint8_t MODE_0_CONFIG = 0x1C;
 constexpr uint8_t ECHO_COMPARATOR_ENABLE = 0x10;
 constexpr uint8_t ZERO_CROSS_ENABLE_AND_GATE = 0xC0;
+constexpr int64_t BURST_PERIOD_US = 25;  // 40 kHz
+constexpr int64_t BURST_LOW_US = 12;
+
+void wait_until_us(int64_t deadline_us) {
+  while (esp_timer_get_time() < deadline_us) {
+    // Wait for the edge deadline without adding a fixed delay after the GPIO write.
+  }
+}
 
 void configure_pin(esp32::ESP32InternalGPIOPin &pin, gpio_num_t number, gpio::Flags flags) {
   pin.set_pin(number);
@@ -268,19 +276,24 @@ void UltrasonicWind::send_burst_(Channel &tx, Channel &rx) {
   // The receiver and the two unused chips stay untriggered. All four IO2
   // inputs see the same clock, but only the chip with CMD_TRIGGER set drives.
   tx.write_reg(TOF_CONFIG, CMD_TRIGGER);
+  int64_t pulse_start_us;
   {
     InterruptLock lock;
     this->captured_ = false;
-    this->burst_started_us_ = static_cast<uint32_t>(esp_timer_get_time());
     this->listening_ = &rx;
+    pulse_start_us = esp_timer_get_time();
     this->io2_.digital_write(false);
+    this->burst_started_us_ = static_cast<uint32_t>(pulse_start_us);
   }
+  // Schedule each edge from the first falling edge so GPIO and loop overhead
+  // consume part of the period instead of lengthening every cycle.
   for (uint8_t pulse = 0; pulse < this->burst_pulses_; pulse++) {
     if (pulse != 0)
       this->io2_.digital_write(false);
-    delayMicroseconds(12);
+    wait_until_us(pulse_start_us + BURST_LOW_US);
     this->io2_.digital_write(true);
-    delayMicroseconds(13);
+    pulse_start_us += BURST_PERIOD_US;
+    wait_until_us(pulse_start_us);
   }
   tx.write_reg(TOF_CONFIG, 0);
   this->state_ = State::WAITING;
