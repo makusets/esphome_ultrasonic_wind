@@ -39,7 +39,9 @@ ultrasonic_wind:
   spi_id: tuss_bus
   # Time between attempts to start a new scan.
   update_interval: 5s
-  # false runs N→S and S→N only. true also runs E→W and W→E.
+  # Scope test mode. true runs only S→N, regardless of measure_east_west.
+  south_to_north_only: true
+  # With scope test mode off, false runs N→S and S→N only. true adds E→W and W→E.
   # All four chips are still probed at startup.
   measure_east_west: false
   # Number of nominal 40 kHz pulses in one burst. Enter an integer from 1 to 63.
