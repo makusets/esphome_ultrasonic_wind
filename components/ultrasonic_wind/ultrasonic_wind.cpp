@@ -19,7 +19,7 @@ struct ChannelWiring {
 
 constexpr ChannelWiring WIRING[] = {
     {"N", GPIO_NUM_4, GPIO_NUM_2},
-    {"S", GPIO_NUM_18, GPIO_NUM_16},
+    {"S", GPIO_NUM_18, GPIO_NUM_8},
     {"E", GPIO_NUM_1, GPIO_NUM_23},
     {"W", GPIO_NUM_14, GPIO_NUM_20},
 };
